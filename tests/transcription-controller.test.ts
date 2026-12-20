@@ -266,6 +266,26 @@ describe("local transcription lifecycle", () => {
     expect(test.controller.value.state).toBe("ERROR");
     test.controller.dispose();
   });
+  it("starts the helper with the recognizer of the chosen model", async () => {
+    const test = setup();
+    await test.controller.enable();
+    expect(test.worker.start).toHaveBeenLastCalledWith(
+      "model.bin",
+      expect.any(Function),
+      "parakeet",
+    );
+    test.controller.configure({
+      ...test.installation.settings,
+      model: "base.en",
+    });
+    await test.controller.enable();
+    expect(test.worker.start).toHaveBeenLastCalledWith(
+      "model.bin",
+      expect.any(Function),
+      "whisper",
+    );
+    test.controller.dispose();
+  });
   it("clears conversation state on a new capture session and applies settings conservatively", async () => {
     const test = setup();
     await test.controller.enable();

@@ -2,6 +2,26 @@ import type {
   TranscriptEvent,
   TranscriptionSettings,
 } from "../../shared/transcription";
+/** Words in the labels Whisper writes for sounds, such as "(applause)". */
+const SOUND =
+  /\b(?:blank[_ ]audio|music\w*|applause|laugh\w*|chuckl\w*|giggl\w*|cough\w*|sigh(?:s|ing|ed)?|sniff\w*|breath(?:s|ing|es)?|clap\w*|cheer(?:s|ing)?|silence|silent|noise\w*|beep\w*|typing|inaudible|indistinct\w*|unintelligible|crosstalk|mumbl\w*|chatter\w*|gasp\w*|groan\w*|speaking in \w+|foreign language)\b/i;
+/**
+ * Removes what Whisper writes for audio without speech, such as
+ * "[BLANK_AUDIO]", "(upbeat music)", "*sighs*" and "♪" lyrics, so it is
+ * neither shown nor sent as something someone said. Square brackets are only
+ * ever such labels; round brackets and asterisks are removed only around a
+ * sound word, so a spoken aside such as "(about 40k)" stays.
+ */
+export function stripNonSpeech(text: string): string {
+  const kept = text
+    .replace(/\[[^[\]]{0,80}\]/g, " ")
+    .replace(/\([^()]{0,80}\)/g, (span) => (SOUND.test(span) ? " " : span))
+    .replace(/\*[^*]{1,60}\*/g, (span) => (SOUND.test(span) ? " " : span))
+    .replace(/[♪♫][^♪♫]*[♪♫]|[♪♫]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return /[\p{L}\p{N}]/u.test(kept) ? kept : "";
+}
 export function removeOverlap(previous: string, next: string): string {
   const before = previous.trim().split(/\s+/),
     after = next.trim().split(/\s+/);
@@ -20,6 +40,8 @@ export function removeOverlap(previous: string, next: string): string {
   }
   return next.trim();
 }
+/** Enough for about 90 minutes of speech; the oldest text goes first. */
+export const MAX_RETAINED_CHARS = 120_000;
 export class TranscriptStore {
   private events: TranscriptEvent[] = [];
   constructor(
@@ -79,6 +101,7 @@ export class TranscriptStore {
       (sum, event) => sum + event.text.length,
       0,
     );
-    while (characters > 50000) characters -= this.events.shift()!.text.length;
+    while (characters > MAX_RETAINED_CHARS)
+      characters -= this.events.shift()!.text.length;
   }
 }

@@ -141,6 +141,57 @@ describe("answer-only ChatGPT Responses transport", () => {
       "catalog",
     );
   });
+  it("asks for low reasoning only on a live answer with a model that lists it", async () => {
+    const levels = [{ effort: "low", description: "Fast" }, "medium", 7, { effort: "Not a level" }];
+    expect(
+      parseModels({
+        models: [
+          {
+            slug: "reasoner",
+            display_name: "Reasoner",
+            visibility: "list",
+            supported_reasoning_levels: levels,
+          },
+        ],
+      })[0]!.reasoning,
+    ).toEqual(["low", "medium"]);
+    expect(parseModels(catalog)[0]).not.toHaveProperty("reasoning");
+    const account = {
+      identity: registration().id as string | null,
+      registration: registration(),
+      token: vi.fn(async () => "synthetic-access-only"),
+    };
+    const transport = vi.fn(async (url: string, _init?: RequestInit) => {
+      void _init;
+      return url.endsWith("/models")
+        ? json({
+            models: [
+              ...catalog.models,
+              {
+                slug: "reasoner",
+                display_name: "Reasoner",
+                visibility: "list",
+                supported_reasoning_levels: levels,
+              },
+            ],
+          })
+        : sse([completed("Hi")]);
+    });
+    const provider = new ChatGptProvider(account, transport);
+    await provider.discoverModels();
+    provider.selectModel("reasoner");
+    await collect(provider, request({ model: "reasoner", live: true }));
+    await collect(provider, request({ model: "reasoner" }));
+    // A model whose catalog entry lists no levels is never asked for one.
+    provider.selectModel("fixture-text");
+    await collect(provider, request({ live: true }));
+    const bodies = transport.mock.calls
+      .filter(([url]) => url.endsWith("/responses"))
+      .map(([, init]) => JSON.parse(init!.body as string));
+    expect(bodies[0].reasoning).toEqual({ effort: "low" });
+    expect(bodies[1]).not.toHaveProperty("reasoning");
+    expect(bodies[2]).not.toHaveProperty("reasoning");
+  });
   it("requires explicit model selection and considers catalog visibility unverified", async () => {
     const s = await setup();
     await s.provider.discoverModels();

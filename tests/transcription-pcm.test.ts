@@ -4,6 +4,8 @@ import {
   parseAudioFrame,
   parseTranscriptionSettings,
   DEFAULT_TRANSCRIPTION_SETTINGS,
+  SPEECH_MODEL_IDS,
+  speechEngine,
 } from "../src/shared/transcription";
 import type { AudioFrame } from "../src/shared/contracts";
 const frame = (
@@ -109,7 +111,18 @@ describe("transcription PCM conversion", () => {
   it("validates speech settings and rejects excessive segment/retention limits", () => {
     expect(
       parseTranscriptionSettings(DEFAULT_TRANSCRIPTION_SETTINGS).model,
-    ).toBe("tiny.en");
+    ).toBe("parakeet-tdt-0.6b-v3");
+    for (const model of SPEECH_MODEL_IDS)
+      expect(
+        parseTranscriptionSettings({ ...DEFAULT_TRANSCRIPTION_SETTINGS, model })
+          .model,
+      ).toBe(model);
+    // Parakeet runs in the helper's Parakeet engine, the others in Whisper.
+    expect(SPEECH_MODEL_IDS.map(speechEngine)).toEqual([
+      "whisper",
+      "whisper",
+      "parakeet",
+    ]);
     for (const patch of [
       { maxSegmentMs: 16000 },
       { silenceMs: 50 },

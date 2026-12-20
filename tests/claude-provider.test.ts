@@ -224,6 +224,14 @@ describe("Claude Messages API provider", () => {
       },
     ]);
   });
+  it("thinks less before a live answer than a reviewed question", async () => {
+    const p = provider();
+    await p.inspect(true);
+    await collect(p, request({ live: true }));
+    await collect(p, request());
+    expect(requests[0]!.body.output_config).toEqual({ effort: "low" });
+    expect(requests[1]!.body.output_config).toEqual({ effort: "medium" });
+  });
   it("sends no fallback beta for Haiku", async () => {
     const p = provider();
     p.selectModel("claude-haiku-5-5");

@@ -4,12 +4,16 @@ import type {
   RecognitionJob,
   TranscriptionSnapshot,
 } from "../../shared/transcription";
-import { parseAudioFrame } from "../../shared/transcription";
+import { parseAudioFrame, speechEngine } from "../../shared/transcription";
 import { SpeechInstallation } from "./models";
 import { PCMConverter } from "./pcm";
 import { SpeechSegmenter } from "./segmenter";
-import { TranscriptStore, removeOverlap } from "./transcripts";
-import { WhisperWorker, type InferenceWorker } from "./worker";
+import { TranscriptStore, removeOverlap, stripNonSpeech } from "./transcripts";
+import {
+  speechThreads,
+  WhisperWorker,
+  type InferenceWorker,
+} from "./worker";
 
 const sourceIds: AudioSourceId[] = ["microphone", "systemAudio"];
 export class TranscriptionController {
@@ -49,7 +53,7 @@ export class TranscriptionController {
     private readonly changed: (snapshot: TranscriptionSnapshot) => void,
     private readonly transport: (token: string | null) => void,
     private readonly createWorker: () => InferenceWorker = () =>
-      new WhisperWorker(installation.executable),
+      new WhisperWorker(installation.executable, speechThreads()),
   ) {
     this.store = new TranscriptStore(installation.settings);
     this.error = installation.settingsError;
@@ -136,9 +140,13 @@ export class TranscriptionController {
         return;
       const worker = this.createWorker();
       this.worker = worker;
-      const ready = await worker.start(model, (message) => {
-        if (generation === this.generation) this.fail(message);
-      });
+      const ready = await worker.start(
+        model,
+        (message) => {
+          if (generation === this.generation) this.fail(message);
+        },
+        speechEngine(this.installation.settings.model),
+      );
       if (generation !== this.generation || this.session?.epoch !== epoch) {
         worker.stop();
         return;
@@ -277,8 +285,8 @@ export class TranscriptionController {
       if (padded !== job.samples) padded.set(job.samples);
       const result = await worker.infer(padded);
       if (generation !== this.generation || worker !== this.worker) return;
-      let text = result.text.trim();
-      if (job.overlapMs) {
+      let text = stripNonSpeech(result.text);
+      if (job.overlapMs && text) {
         const previous = this.store.previousFinal(source, job.startMs);
         if (previous) text = removeOverlap(previous.text, text);
       }

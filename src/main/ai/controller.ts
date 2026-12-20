@@ -16,6 +16,7 @@ import {
   buildReview,
   contextPrompt,
   imageHash,
+  textBudget,
   trimToBudget,
   validateScreenshot,
   isHelpRequest,
@@ -119,15 +120,24 @@ export class AssistantController {
     auth: ProviderStatus["auth"];
     ready: boolean;
     model: string | null;
+    chosenModel: string | null;
     images: boolean;
   } {
-    const status = this.statuses.find((item) => item.id === this.selected)!;
+    const status = this.statuses.find((item) => item.id === this.selected)!,
+      provider = this.providers.find((item) => item.id === this.selected)!;
     return {
       sessionId: this.sessionId,
       selected: this.selected,
       auth: status.auth,
       ready: status.ready,
       model: status.selectedModel ?? null,
+      // The user's choice, unchanged while the catalog waits for a refresh
+      // (when `model` is null). Permission bound to it survives a sign-in
+      // token refresh.
+      chosenModel:
+        provider.selectedModel !== undefined
+          ? provider.selectedModel
+          : (status.selectedModel ?? null),
       images: status.capabilities.images,
     };
   }
@@ -337,7 +347,7 @@ export class AssistantController {
           review.prompt = contextPrompt(review);
           review.textChars = review.prompt.length;
         }
-        if (review.textChars > input.options.totalChars)
+        if (review.textChars > textBudget(review, input.options.totalChars))
           throw new Error(
             "Mode instructions exceed the selected context budget. Shorten instructions or select less context.",
           );
@@ -353,7 +363,8 @@ export class AssistantController {
         review.notices.push(...reference.context.notices);
         review.prompt = contextPrompt(review);
         review.textChars = review.prompt.length;
-        if (review.textChars > 100000)
+        // Notes for a whole 90-minute meeting reach about 170,000.
+        if (review.textChars > textBudget(review, 200000))
           throw new Error(
             "Selected meeting context is too long. Select fewer meetings or excerpts.",
           );
@@ -400,7 +411,7 @@ export class AssistantController {
         };
         review.prompt = contextPrompt(review);
         review.textChars = review.prompt.length;
-        if (review.textChars > input.options.totalChars)
+        if (review.textChars > textBudget(review, input.options.totalChars))
           throw new Error(
             "Knowledge and mode context exceed the selected total text limit. Select less context or increase the limit.",
           );
@@ -418,7 +429,7 @@ export class AssistantController {
         };
         review.prompt = contextPrompt(review);
         review.textChars = review.prompt.length;
-        if (review.textChars > input.options.totalChars)
+        if (review.textChars > textBudget(review, input.options.totalChars))
           throw new Error(
             "Workspace context exceeds the selected text budget. Select fewer sources.",
           );
@@ -430,8 +441,9 @@ export class AssistantController {
             "No recent conversation or approved screenshot is available yet. Wait for speech to finish, or allow screen sharing.",
           );
         review.conversationRequest = context;
+        review.live = true;
         trimToBudget(review, input.options.totalChars, true);
-        if (review.textChars > input.options.totalChars)
+        if (review.textChars > textBudget(review, input.options.totalChars))
           throw new Error("Conversation context exceeds the request limit.");
         this.sessionReviewId = review.requestId;
       }

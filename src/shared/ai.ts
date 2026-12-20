@@ -28,6 +28,8 @@ export interface AIModel {
   id: string;
   name: string;
   images: boolean;
+  /** Reasoning effort levels the account's model catalog lists, if any. */
+  reasoning?: string[];
 }
 export const ASSIST_PRESETS = {
   general: {
@@ -134,10 +136,11 @@ export function parseReview(value: unknown): ReviewInput {
     if (typeof options[key] !== "boolean")
       throw new Error(`Invalid context choice: ${key}.`);
   const ranges: Record<string, [number, number]> = {
-    // The upper bounds cover a whole-session conversation request.
-    recentSeconds: [10, 3600],
-    transcriptChars: [100, 30000],
-    totalChars: [1000, 40000],
+    // The upper bounds cover a whole-session conversation request
+    // (SESSION_CONTEXT), for meetings of up to two hours.
+    recentSeconds: [10, 7200],
+    transcriptChars: [100, 60000],
+    totalChars: [1000, 96000],
     imageBytes: [50000, 4000000],
   };
   for (const [key, [min, max]] of Object.entries(ranges))
@@ -184,6 +187,11 @@ export interface ConversationTurn {
 }
 export interface AIRequest {
   conversationRequest?: boolean;
+  /**
+   * Asked from a live session, where someone is waiting mid-conversation: the
+   * provider favours a fast first word over deeper reasoning.
+   */
+  live?: boolean;
   workspaceContext?: WorkspaceAIContext;
   knowledge?: import("./knowledge").KnowledgeExcerpt[];
   modeContext?: import("./personal").ModeContext;
@@ -263,6 +271,11 @@ export type ProviderEvent =
   | { type: "complete"; text: string; usage?: AIUsage; model?: string };
 export interface AIProvider {
   readonly id: ProviderId;
+  /**
+   * The model the user chose. It stays set while the model catalog waits for
+   * a refresh, when inspect() reports no selected model.
+   */
+  readonly selectedModel?: string | null;
   inspect(apiBilling: boolean): Promise<ProviderStatus>;
   respond(
     request: AIRequest,

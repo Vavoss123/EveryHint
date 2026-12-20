@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import {
   changeMode,
   defaultConfig,
+  MAX_MODE_INSTRUCTIONS,
   migratePreset,
   modePrompt,
   parseConfig,
@@ -110,11 +111,21 @@ describe("P9 modes", () => {
         .modes[0]?.instructions,
     ).toBe(defaultConfig().modes[0]?.instructions);
   });
-  it.each(["", "x".repeat(4001), "bad\0text"])(
+  it.each(["", "x".repeat(MAX_MODE_INSTRUCTIONS + 1), "bad\0text"])(
     "rejects invalid instructions",
     (instructions) =>
       expect(() => parseMode({ ...custom(), instructions })).toThrow(),
   );
+  it("keeps long instructions such as a prepared interview brief", () => {
+    // About the size of a CV, job pack and prepared answers together.
+    const instructions = "Answer as the candidate, using my CV.\n"
+      .repeat(3200)
+      .trim();
+    expect(instructions.length).toBeGreaterThan(120_000);
+    expect(parseMode({ ...custom(), instructions }).instructions).toBe(
+      instructions,
+    );
+  });
   it("rejects permission and provider fields", () =>
     expect(() => parseMode({ ...custom(), tools: ["execute"] })).toThrow());
   it("frames adversarial instructions as subordinate preferences", () => {

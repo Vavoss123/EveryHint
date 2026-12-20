@@ -253,19 +253,18 @@ export class PostMeetingNotes {
       this.status =
         "Preparing one authorised automatic notes attempt; no retry or paid fallback.";
       this.changed();
-      const segmentIds = savedId
-        ? (await this.meetings.requireStore().contextSegments(savedId, []))
-            .filter(
-              (segment) =>
-                segment.sessionId === grant.captureSessionId &&
-                grant.sharing[segment.source],
-            )
-            .map(
-              (segment) =>
-                `${segment.meetingId}/${segment.sessionId}/${segment.id}`,
-            )
-        : [];
-      if (savedId && !segmentIds.length)
+      // The notes cover this authorised capture session from its start, not
+      // only its last minutes.
+      if (
+        savedId &&
+        !(
+          await this.meetings.requireStore().contextSegments(savedId, [], true)
+        ).some(
+          (segment) =>
+            segment.sessionId === grant.captureSessionId &&
+            grant.sharing[segment.source],
+        )
+      )
         throw new Error(
           "No meaningful final transcript from this authorised capture segment is available.",
         );
@@ -283,11 +282,12 @@ export class PostMeetingNotes {
           temporary: !savedId,
           question: "",
           sources: { ...grant.sharing, notes: false },
-          segmentIds,
+          segmentIds: [],
           sections: [...SUMMARY_SECTIONS],
         },
         true,
         valid,
+        grant.captureSessionId,
       );
       if (!valid())
         throw new Error(

@@ -341,9 +341,13 @@ try {
     );
     return { visible: w.isVisible(), focused: w.isFocused() };
   });
+  const foreground = native("-Action", "Foreground");
   check(
-    nativeOverlay.visible && nativeOverlay.focused,
-    "Native Ctrl+Alt+Enter opens and focuses the floating assistant from another application",
+    nativeOverlay.visible &&
+      !nativeOverlay.focused &&
+      foreground.handle === other.handle &&
+      foreground.process === other.process,
+    "The native Answer shortcut shows the floating assistant over another application without taking its keyboard focus",
   );
   const live = floating.getByLabel("Live transcript", { exact: true });
   await live

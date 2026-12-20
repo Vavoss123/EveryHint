@@ -381,7 +381,12 @@ function setClickThrough(value: boolean): void {
   }
   publish();
 }
-function showOverlay(): void {
+/**
+ * Shows the overlay. Without `focus` it appears without taking keyboard
+ * focus, so an answer arrives while the user keeps typing in their call or
+ * editor. Wayland has no inactive show and focuses it anyway.
+ */
+function showOverlay(focus = true): void {
   visibilityRequests++;
   if (!interfaceReady) {
     assistantRequested = true;
@@ -389,10 +394,11 @@ function showOverlay(): void {
   }
   if (!overlay || overlay.isDestroyed()) return;
   if (overlay.isMinimized()) overlay.restore();
-  overlay.show();
+  if (focus || !supportsWindowEffects) overlay.show();
+  else if (!overlay.isVisible()) overlay.showInactive();
   overlay.setSkipTaskbar(true);
   overlay.setAlwaysOnTop(store.settings.alwaysOnTop);
-  overlay.focus();
+  if (focus) overlay.focus();
 }
 function hideOverlay(): void {
   overlay?.setAlwaysOnTop(false);
@@ -492,7 +498,7 @@ function updateTray(): void {
         label: "Answer from conversation",
         accelerator: store.settings.answerShortcut ?? DEFAULT_HOTKEYS.answer,
         click: () => {
-          showOverlay();
+          showOverlay(false);
           void listen?.ask({ question: "" }).catch(() => {});
         },
       },
@@ -526,7 +532,7 @@ function updateTray(): void {
       {
         label: "Show assistant",
         accelerator: store.settings.toggleShortcut ?? DEFAULT_HOTKEYS.toggle,
-        click: showOverlay,
+        click: () => showOverlay(),
       },
       {
         label: "Click-through overlay",
@@ -740,7 +746,7 @@ async function initialise(): Promise<void> {
     app.dock?.setMenu(
       Menu.buildFromTemplate([
         { label: "Open EveryHint", click: show },
-        { label: "Show assistant", click: showOverlay },
+        { label: "Show assistant", click: () => showOverlay() },
       ]),
     );
   }
@@ -867,7 +873,9 @@ async function initialise(): Promise<void> {
           provider: assistant!.routing.selected,
           session: assistant!.routing.sessionId,
           mode: personal?.modeContext,
-          ...(includeModel ? { model: assistant!.routing.model } : {}),
+          // The chosen model, not the inspected one: an expired catalog shows
+          // no model, and that alone must not withdraw sharing permission.
+          ...(includeModel ? { model: assistant!.routing.chosenModel } : {}),
         }),
       ready: async () => {
         if (assistant!.routing.selected === "claude") {
@@ -898,7 +906,7 @@ async function initialise(): Promise<void> {
           accounts!.value.planUsage,
           assistant!.routing.selected,
           personal?.modeContext,
-          assistant!.routing.model,
+          assistant!.routing.chosenModel,
         ]),
       interruptAutomatic: () => cancelMeetingWork(),
     },
@@ -976,6 +984,21 @@ async function initialise(): Promise<void> {
     publishMeetingAI,
     Date.now,
     (id) => personal!.template(id),
+    // Meeting AI is always a deliberate action (notes, Ask about this
+    // meeting), so it may refresh an expired model list like a live answer.
+    async () => {
+      if (
+        assistant!.routing.selected !== "codex" ||
+        !accounts!.identity ||
+        !accounts!.value.planUsage
+      )
+        return;
+      try {
+        await chatgpt!.readyForRequest();
+      } finally {
+        await assistant!.inspect();
+      }
+    },
   );
   postNotes = new PostMeetingNotes(
     meetingAI,
@@ -1288,7 +1311,9 @@ async function initialise(): Promise<void> {
             overlay.webContents.send("everyhint:answer-shortcut");
             return;
           }
-          showOverlay();
+          // The answer appears over the call without taking the keyboard
+          // from the app the user is typing in.
+          showOverlay(false);
           void listen!.ask({ question: "" }).catch(() => {});
         },
       },

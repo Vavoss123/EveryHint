@@ -147,6 +147,8 @@ describe("manual AI request lifecycle", () => {
     expect(s.codex.respond).not.toHaveBeenCalled();
     expect(s.claude.respond).not.toHaveBeenCalled();
     expect(s.controller.value.selected).toBe("codex");
+    // Only a live session request asks the provider to answer faster.
+    expect(s.controller.value.review!.live).toBeUndefined();
   });
   it("waits for a fresh authorised screenshot and never infers during preparation", async () => {
     const pending = deferred<SessionSnapshot>();
@@ -519,5 +521,41 @@ describe("manual AI request lifecycle", () => {
     expect(s.claude.inspect).toHaveBeenLastCalledWith(true);
     await s.controller.billing(false);
     expect(s.controller.value.claudeApiBilling).toBe(false);
+  });
+  it("keeps the chosen model in routing while an expired catalog reports none", async () => {
+    const s = setup();
+    // An hourly sign-in refresh re-inspects after the 5-minute model catalog
+    // expired: the status shows no model, but the user's choice is unchanged.
+    let chosen: string | null = "model-a";
+    Object.defineProperty(s.codex, "selectedModel", { get: () => chosen });
+    s.codex.inspect.mockResolvedValue({
+      id: "codex",
+      auth: "chatgpt",
+      ready: false,
+      message: "Refresh models",
+      capabilities: { text: false, images: false, tools: false },
+      models: [],
+      selectedModel: null,
+    });
+    await s.controller.inspect();
+    expect(s.controller.routing.model).toBeNull();
+    expect(s.controller.routing.chosenModel).toBe("model-a");
+    chosen = "model-b";
+    expect(s.controller.routing.chosenModel).toBe("model-b");
+    chosen = null;
+    expect(s.controller.routing.chosenModel).toBeNull();
+    // A provider that does not report its choice falls back to its status.
+    s.claude.inspect.mockResolvedValue({
+      id: "claude",
+      auth: "api-key",
+      ready: true,
+      message: "test fixture",
+      capabilities: { text: true, images: true, tools: false },
+      models: ["claude-x"],
+      selectedModel: "claude-x",
+    });
+    s.controller.select("claude");
+    await s.controller.inspect();
+    expect(s.controller.routing.chosenModel).toBe("claude-x");
   });
 });

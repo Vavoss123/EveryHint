@@ -37,6 +37,23 @@ export function parseModels(body: unknown): AIModel[] {
         "OpenAI returned invalid model metadata.",
       );
     if (models.some((model) => model.id === item.slug)) continue;
+    // Listed reasoning levels, as names or { effort } entries. A request asks
+    // for a level only when the catalog lists it for that model.
+    const reasoning = (
+      Array.isArray(item.supported_reasoning_levels)
+        ? (item.supported_reasoning_levels as unknown[])
+        : []
+    )
+      .map((level) =>
+        typeof level === "object" && level !== null
+          ? (level as { effort?: unknown }).effort
+          : level,
+      )
+      .filter(
+        (effort): effort is string =>
+          typeof effort === "string" && /^[a-z]{1,20}$/.test(effort),
+      )
+      .slice(0, 10);
     // Missing image metadata is never interpreted as image support.
     models.push({
       id: item.slug,
@@ -49,6 +66,7 @@ export function parseModels(body: unknown): AIModel[] {
       images:
         Array.isArray(item.input_modalities) &&
         item.input_modalities.includes("image"),
+      ...(reasoning.length ? { reasoning } : {}),
     });
   }
   return models;
@@ -371,6 +389,10 @@ export class ChatGptProvider implements AIProvider {
         stream: true,
         tools: [],
         tool_choice: "none",
+        // A live answer has someone waiting mid-conversation.
+        ...(request.live && model.reasoning?.includes("low")
+          ? { reasoning: { effort: "low" } }
+          : {}),
       }),
     });
     if (!response.ok) throw await httpError(response);

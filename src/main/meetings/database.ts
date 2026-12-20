@@ -394,7 +394,11 @@ export class MeetingDatabase {
       nextOffset: rows.length > limit ? offset + limit : null,
     };
   }
-  contextSegments(id: string, refs: string[]): MeetingSegment[] {
+  /**
+   * Selected segments, or without a selection the latest 100, or with `all`
+   * the whole meeting (its latest 5,000) for notes that cover all of it.
+   */
+  contextSegments(id: string, refs: string[], all = false): MeetingSegment[] {
     this.get(id);
     if (refs.length > 100)
       throw new Error("Select at most 100 transcript references.");
@@ -414,7 +418,7 @@ export class MeetingDatabase {
           .filter((row): row is Row => Boolean(row))
       : (this.db
           .prepare(
-            "SELECT * FROM segments WHERE meeting=? ORDER BY start DESC,session,id LIMIT 100",
+            `SELECT * FROM segments WHERE meeting=? ORDER BY start DESC,session,id LIMIT ${all ? 5000 : 100}`,
           )
           .all(id) as Row[]);
     return rows

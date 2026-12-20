@@ -3,13 +3,14 @@ import type { PrepareCapture, Result } from "./contracts";
 
 /**
  * How much of the session one conversation request can draw on. Answers need
- * what was said earlier in the meeting, not only the last exchange; the newest
- * lines are kept first when the character budgets are reached.
+ * what was said earlier in the meeting, not only the last exchange, and a
+ * meeting can last 90 minutes; the newest lines are kept first when the
+ * character budgets are reached (about 75 minutes of continuous speech).
  */
 export const SESSION_CONTEXT = {
-  seconds: 30 * 60,
-  transcriptChars: 24_000,
-  totalChars: 40_000,
+  seconds: 90 * 60,
+  transcriptChars: 60_000,
+  totalChars: 96_000,
 } as const;
 
 export interface SharingChoices {
