@@ -7,15 +7,19 @@ import {
   type MeetingDocument,
   type MeetingSegment,
 } from "../../shared/meetings";
-import type {
-  MeetingAIContext,
-  MeetingDraft,
-  MeetingSelection,
-  MeetingExcerpt,
+import {
+  excerptAlias,
+  type MeetingAIContext,
+  type MeetingDraft,
+  type MeetingSelection,
+  type MeetingExcerpt,
 } from "../../shared/meeting-ai";
 
 export const MAX_MEETING_CONTEXT_CHARS = 30000;
-export const MAX_SUMMARY_CONTEXT_CHARS = 60000;
+/** Transcript text for notes: about 90 minutes of continuous speech. */
+export const MAX_SUMMARY_CONTEXT_CHARS = 100_000;
+/** The same excerpts as the notes prompt carries them (promptExcerpts). */
+export const MAX_SUMMARY_PROMPT_CHARS = 160_000;
 /** Saved AI notes as plain text, so questions can use them. */
 export function summaryText(
   doc: Pick<MeetingDocument, "summary" | "decisions" | "actions">,
@@ -81,20 +85,49 @@ export function buildMeetingContext(
       "A selected excerpt is unavailable, excluded or from a different meeting. Select current references again.",
     );
   // Summaries cover the whole meeting; questions favour relevant excerpts.
-  const limits =
-    selection.purpose === "summary"
-      ? { count: 1500, chars: MAX_SUMMARY_CONTEXT_CHARS }
-      : { count: 600, chars: MAX_MEETING_CONTEXT_CHARS };
+  const summary = selection.purpose === "summary";
+  const limits = summary
+    ? {
+        count: 5000,
+        chars: MAX_SUMMARY_CONTEXT_CHARS,
+        serialized: MAX_SUMMARY_PROMPT_CHARS,
+      }
+    : {
+        count: 600,
+        chars: MAX_MEETING_CONTEXT_CHARS,
+        serialized: MAX_MEETING_CONTEXT_CHARS * 1.4,
+      };
+  // What one excerpt adds to the prompt, in the form promptExcerpts gives it.
+  const promptSize = (excerpt: MeetingExcerpt) =>
+    JSON.stringify(
+      summary
+        ? {
+            ref: "E0000",
+            source: excerpt.source,
+            at: "0:00:00",
+            text: excerpt.text,
+          }
+        : excerpt,
+    ).length + 1;
   const total = candidates.reduce((sum, c) => sum + c.text.length, 0);
   let thinned = false;
-  if (selection.purpose === "summary" || total <= limits.chars) {
+  if (summary || total <= limits.chars) {
     candidates.sort((a, b) => a.at - b.at || a.ref.localeCompare(b.ref));
-    // Too long to include whole: keep an even spread across the timeline.
-    if (total > limits.chars) {
-      const keep = Math.max(
-        1,
-        Math.floor((limits.chars / total) * candidates.length),
-      );
+    // Too long to include whole: keep an even spread across the timeline,
+    // small enough for both the text and the prompt budget.
+    const share = summary
+      ? Math.min(
+          1,
+          limits.chars / Math.max(1, total),
+          limits.serialized /
+            Math.max(
+              1,
+              candidates.reduce((sum, c) => sum + promptSize(c), 0),
+            ),
+        )
+      : 1;
+    if (share < 1) {
+      const keep = Math.max(1, Math.floor(share * 0.98 * candidates.length));
       const step = candidates.length / keep;
       const spread = Array.from(
         { length: keep },
@@ -140,8 +173,8 @@ export function buildMeetingContext(
     const left = limits.chars - chars;
     if (left < 40) break;
     const excerpt = { ...candidate, text: candidate.text.slice(0, left) };
-    const size = JSON.stringify(excerpt).length + 1;
-    if (serialized + size > limits.chars * 1.4) break;
+    const size = promptSize(excerpt);
+    if (serialized + size > limits.serialized) break;
     excerpts.push(excerpt);
     chars += excerpt.text.length;
     serialized += size;
@@ -220,11 +253,14 @@ export function parseMeetingDraft(
       "The AI did not return notes in the expected format. Nothing was saved; try generating the notes again.",
     );
   }
-  const byRef = new Map(
-    context.excerpts
-      .filter((excerpt) => excerpt.kind === "transcript")
-      .map((excerpt) => [excerpt.ref, excerpt]),
-  );
+  // Notes cite the short references their prompt used (promptExcerpts);
+  // evidence keeps the full reference.
+  const byRef = new Map<string, MeetingExcerpt>();
+  context.excerpts.forEach((excerpt, index) => {
+    if (excerpt.kind !== "transcript") return;
+    byRef.set(excerpt.ref, excerpt);
+    if (context.purpose === "summary") byRef.set(excerptAlias(index), excerpt);
+  });
   const transcript = context.excerpts
     .filter((excerpt) => excerpt.kind === "transcript")
     .map((excerpt) => excerpt.text)

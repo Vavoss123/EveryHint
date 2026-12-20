@@ -1,9 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  MAX_SUMMARY_CONTEXT_CHARS,
+  MAX_SUMMARY_PROMPT_CHARS,
   buildMeetingContext,
   parseMeetingDraft,
 } from "../src/main/meetings/ai-context";
-import { parseMeetingSelection } from "../src/shared/meeting-ai";
+import {
+  parseMeetingSelection,
+  promptExcerpts,
+} from "../src/shared/meeting-ai";
 import { DEFAULT_CONTEXT } from "../src/shared/ai";
 import { meetingHarness, summaryFixture } from "./meeting-ai-helpers";
 import type { AIRequest, ProviderEvent } from "../src/shared/ai";
@@ -380,11 +385,101 @@ describe("P8.2 grounded meeting drafts and frozen sharing", () => {
     const bounded = buildMeetingContext([doc], long, s.selection);
     expect(
       bounded.excerpts.reduce((sum, excerpt) => sum + excerpt.text.length, 0),
-    ).toBeLessThanOrEqual(60000);
-    expect(JSON.stringify(bounded.excerpts).length).toBeLessThanOrEqual(84000);
+    ).toBeLessThanOrEqual(MAX_SUMMARY_CONTEXT_CHARS);
+    expect(JSON.stringify(promptExcerpts(bounded)).length).toBeLessThanOrEqual(
+      MAX_SUMMARY_PROMPT_CHARS,
+    );
     expect(bounded.notices.some((notice) => notice.includes("bounded"))).toBe(
       true,
     );
+  });
+  it("writes notes from the whole of a 90-minute meeting, citing short references", async () => {
+    const s = await setup(),
+      doc = s.saved!,
+      [first] = s.db().contextSegments(doc.id, []);
+    // A line every 5 seconds for 90 minutes.
+    const meeting = Array.from({ length: 1080 }, (_, index) => ({
+      ...first!,
+      id: `long-${String(index).padStart(4, "0")}`,
+      startMs: first!.startMs + index * 5000,
+      endMs: first!.startMs + index * 5000 + 4000,
+      text: `Point ${index}: ${"we discussed the plan ".repeat(3)}`,
+    }));
+    const context = buildMeetingContext([doc], meeting, s.selection);
+    // Every line fits: notes see the start and the end of the meeting.
+    expect(context.excerpts).toHaveLength(1080);
+    expect(context.excerpts[0]!.text).toContain("Point 0:");
+    expect(context.excerpts.at(-1)!.text).toContain("Point 1079:");
+    const sent = promptExcerpts(context) as { ref: string; at: string }[];
+    expect(sent[0]).toMatchObject({ ref: "E1", at: "0:00:00" });
+    expect(sent.at(-1)).toMatchObject({ ref: "E1080", at: "1:29:55" });
+    expect(JSON.stringify(sent)).not.toContain(doc.id);
+    // A draft cites the short reference; evidence keeps the full one.
+    const quote = "we discussed the plan";
+    const draft = parseMeetingDraft(
+      JSON.stringify({
+        overview: { text: "Plan review.", evidence: [{ ref: "E1080", quote }] },
+        decisions: [{ text: "Keep the plan.", evidence: [{ ref: "E2", quote }] }],
+      }),
+      context,
+      null,
+      Date.now(),
+    );
+    expect(draft.summary.overview!.evidence).toEqual([
+      { ref: context.excerpts.at(-1)!.ref, quote },
+    ]);
+    expect(draft.decisions[0]!.at).toBe(meeting[1]!.startMs);
+    // An unknown short reference is dropped like any unverifiable quote.
+    expect(
+      parseMeetingDraft(
+        JSON.stringify({
+          overview: { text: "Plan.", evidence: [{ ref: "E9999", quote }] },
+        }),
+        context,
+        null,
+        Date.now(),
+      ).summary.overview!.evidence,
+    ).toEqual([]);
+  });
+  it("refreshes an expired ChatGPT model list before writing notes", async () => {
+    let refresh = async () => {};
+    const s = await meetingHarness({ ready: () => refresh() });
+    instances.push(s);
+    const status = await s.mockProvider.inspect();
+    // Five minutes after the last answer the model list has expired.
+    s.mockProvider.inspect.mockResolvedValue({ ...status, ready: false });
+    await s.assistant.inspect();
+    expect(s.assistant.routing.ready).toBe(false);
+    refresh = async () => {
+      s.mockProvider.inspect.mockResolvedValue(status);
+      await s.assistant.inspect();
+    };
+    await s.ai.prepare(s.selection);
+    expect(s.assistant.value.review?.meetingContext?.purpose).toBe("summary");
+  });
+  it("reads every saved segment for notes, not only the newest 100", async () => {
+    const s = await setup(),
+      doc = s.saved!,
+      [first] = s.db().contextSegments(doc.id, []);
+    const extra = Array.from({ length: 150 }, (_, index) => ({
+      ...s.events[0]!,
+      id: `extra-${index}`,
+      sessionId: first!.sessionId,
+      // Earlier in the same capture: segments cannot end in the future.
+      startMs: first!.startMs - 1_000_000 + index * 5000,
+      endMs: first!.startMs - 996_000 + index * 5000,
+      text: `Extra point number ${index} for the notes.`,
+    }));
+    // At most 100 segments go in one write.
+    for (const part of [extra.slice(0, 75), extra.slice(75)])
+      s.db().append(doc.id, first!.sessionId, part, 30);
+    expect(s.db().contextSegments(doc.id, [])).toHaveLength(100);
+    expect(s.db().contextSegments(doc.id, [], true)).toHaveLength(153);
+    await s.ai.prepare(s.selection);
+    const review = s.assistant.value.review!;
+    expect(review.meetingContext!.excerpts).toHaveLength(153);
+    expect(review.prompt).toContain("Extra point number 0 ");
+    expect(review.notices.join(" ")).not.toContain("latest 5,000");
   });
   it("cancels in-flight meeting work without accepting a late fixture completion", async () => {
     const s = await setup(),

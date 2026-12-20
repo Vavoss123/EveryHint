@@ -51,7 +51,11 @@ export function summaryFixture(context: MeetingAIContext) {
   };
 }
 export async function meetingHarness(
-  options: { saved?: boolean; provider?: AIProvider } = {},
+  options: {
+    saved?: boolean;
+    provider?: AIProvider;
+    ready?: () => Promise<void>;
+  } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "everyhint-p8-ai-")),
     profile = historyProfile(root, "account-a");
@@ -204,6 +208,9 @@ export async function meetingHarness(
     () => ({ capture, events }),
     () => connection,
     () => listener.post?.observe(),
+    Date.now,
+    undefined,
+    options.ready,
   );
   listener.ai = ai;
   const post = new PostMeetingNotes(

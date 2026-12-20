@@ -127,8 +127,11 @@ export function TranscriptionPanel({
               })
             }
           >
-            <option value="tiny.en">tiny.en · Faster English</option>
-            <option value="base.en">base.en · Higher quality English</option>
+            <option value="tiny.en">tiny.en · Fastest, least accurate</option>
+            <option value="base.en">base.en · Whisper, more accurate</option>
+            <option value="parakeet-tdt-0.6b-v3">
+              Parakeet · Most accurate, recommended
+            </option>
           </select>
         </label>
         <label>
@@ -138,13 +141,18 @@ export function TranscriptionPanel({
             value="en"
             disabled
           >
-            <option value="en">English · English-only models</option>
+            <option value="en">
+              {snapshot.settings.model.startsWith("parakeet-")
+                ? "Detected automatically · English and European languages"
+                : "English · English-only models"}
+            </option>
           </select>
         </label>
         <p className="muted">
-          tiny.en and base.en support English transcription. AI output language
-          is a separate response preference. Multilingual Whisper models are not
-          installed or offered; no model is downloaded automatically.
+          tiny.en and base.en are English-only Whisper models. Parakeet TDT
+          0.6B v3 is NVIDIA&apos;s model (CC-BY-4.0), run locally. It also
+          recognises other European languages. AI output language is a separate
+          response preference. No model is downloaded automatically.
         </p>
         {snapshot.models.map((model) => (
           <div className="model-row" key={model.id}>
@@ -262,7 +270,7 @@ export function TranscriptionPanel({
               save({ retentionMinutes: Number(event.target.value) })
             }
           >
-            {[1, 5, 15, 30, 60].map((value) => (
+            {[1, 5, 15, 30, 60, 90, 120].map((value) => (
               <option key={value} value={value}>
                 {value} min
               </option>
@@ -279,7 +287,7 @@ export function TranscriptionPanel({
               save({ maxEvents: Number(event.target.value) })
             }
           >
-            {[20, 50, 100, 200, 500].map((value) => (
+            {[20, 50, 100, 200, 500, 1000, 1500, 2000].map((value) => (
               <option key={value} value={value}>
                 {value}
               </option>
@@ -288,7 +296,7 @@ export function TranscriptionPanel({
         </label>
         <p className="muted">
           Changes pause transcription. Enable it again during authorised audio
-          capture. Text is retained in memory only, with a hard limit of 50,000
+          capture. Text is retained in memory only, with a hard limit of 120,000
           characters.
         </p>
         {error && (

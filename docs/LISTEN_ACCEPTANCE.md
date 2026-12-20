@@ -4,13 +4,13 @@ Source milestone on `fab74cc`, version **0.5.0**. No release, installer replacem
 
 ## Daily workflow
 
-Open EveryHint → Start EveryHint → approve the selected local sources and optional ChatGPT sharing types → continue the conversation → **Ctrl+Alt+Enter**. The separate floating assistant opens/focuses immediately and streams one answer. Alternatively, type **help** or a question and press **Enter**. **Shift+Enter** inserts a newline. The normal floating view shows the latest answer, mode, Listening/Paused/Idle state, input/Ask, Hide and Pause/Stop. Answer text scrolls within the panel; the composer and session controls remain visible. Model/timing/token diagnostics are in Advanced Settings.
+Open EveryHint → Start EveryHint → approve the selected local sources and optional ChatGPT sharing types → continue the conversation → **Ctrl+Alt+Enter**. The separate floating assistant appears immediately and streams one answer without taking keyboard focus from the app in front, so typing in the call or editor continues. Click the assistant to type a follow-up. Alternatively, type **help** or a question and press **Enter**. **Shift+Enter** inserts a newline. The normal floating view shows the latest answer, mode, Listening/Paused/Idle state, input/Ask, Hide and Pause/Stop. Answer text scrolls within the panel; the composer and session controls remain visible. Model/timing/token diagnostics are in Advanced Settings.
 
 Missing speech setup appears in Start with an explicit local-model download action. Start checks the existing helper and model integrity before capturing audio, then automatically enables the existing native Whisper worker. No advanced-panel Enable action is required. A speech startup failure stops the new session; a later worker failure stops managed capture with an explanation. Source preferences are remembered, and capture acknowledgements and sharing grants are fresh for each session. Existing custom modes, encrypted meetings, knowledge, calendar, People/memory, Live Assist, protection, retention and tray/window controls retain their original engines.
 
 | Action | Default binding | Behavior |
 | --- | --- | --- |
-| Answer from conversation | Ctrl+Alt+Enter | Focus overlay and trigger one scoped conversation request |
+| Answer from conversation | Ctrl+Alt+Enter | Show the overlay without taking keyboard focus and trigger one scoped conversation request |
 | Show/hide floating assistant | Ctrl+Alt+Space | Change visibility without changing capture |
 | Pause/resume | Ctrl+Alt+P | Stop/restart authorised capture and local transcription |
 | Stop | Ctrl+Alt+Shift+X | Stop capture/transcription, cancel pending inference and clear sharing |
