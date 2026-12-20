@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { spawn } from "node:child_process";
-import { WhisperWorker } from "../src/main/transcription/worker";
+import { speechThreads, WhisperWorker } from "../src/main/transcription/worker";
 function setup() {
   const child = Object.assign(new EventEmitter(), {
     stdin: new PassThrough(),
@@ -51,6 +51,31 @@ describe("isolated Whisper helper protocol", () => {
     });
     test.worker.stop();
     expect(test.child.kill).toHaveBeenCalledTimes(1);
+  });
+  it("names the Parakeet engine and keeps the Whisper arguments unchanged", async () => {
+    const test = setup();
+    const pending = test.worker.start("parakeet.bin", test.crash, "parakeet");
+    test.child.stdout.write('{"type":"ready","loadMs":10,"memoryBytes":100}\n');
+    await pending;
+    expect(test.launch).toHaveBeenCalledWith(
+      "test-helper.exe",
+      ["parakeet.bin", "4", "parakeet"],
+      expect.objectContaining({ shell: false, windowsHide: true }),
+    );
+    test.worker.stop();
+    const whisper = setup();
+    const started = whisper.worker.start("model.bin", whisper.crash, "whisper");
+    whisper.child.stdout.write('{"type":"ready","loadMs":10,"memoryBytes":100}\n');
+    await started;
+    expect(whisper.launch).toHaveBeenCalledWith(
+      "test-helper.exe",
+      ["model.bin", "4"],
+      expect.anything(),
+    );
+    whisper.worker.stop();
+  });
+  it("uses about one thread per physical core, between 4 and 8", () => {
+    expect([2, 4, 8, 12, 16, 32].map(speechThreads)).toEqual([4, 4, 4, 6, 8, 8]);
   });
   it("handles model loading failure and process crashes without leaving a child", async () => {
     const test = setup(),

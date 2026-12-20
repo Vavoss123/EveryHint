@@ -61,6 +61,12 @@ export class MeetingAIController {
     private readonly template?: (
       id?: string,
     ) => import("../../shared/templates").NoteTemplate,
+    /**
+     * Brings the selected provider up to date before a request, as a live
+     * answer does: a ChatGPT model list older than five minutes is fetched
+     * again, so notes at the end of a long meeting can still be written.
+     */
+    private readonly ready?: () => Promise<void>,
   ) {}
   get value(): MeetingAIState {
     return structuredClone(this.state);
@@ -109,7 +115,11 @@ export class MeetingAIController {
       segmentCount: finals.length,
     };
   }
-  private async context(selection: MeetingSelection): Promise<{
+  private async context(
+    selection: MeetingSelection,
+    /** Only this capture session's segments, for post-meeting notes. */
+    captureSessionId?: string,
+  ): Promise<{
     context: MeetingAIContext;
     store: MeetingStore | null;
     valid: () => boolean;
@@ -141,23 +151,35 @@ export class MeetingAIController {
       documents = await Promise.all(
         selection.meetingIds.map((id) => store.get(id)),
       );
+    // With no excerpts chosen, the whole meeting is considered: notes and
+    // answers for a 90-minute meeting need its start, not its last minutes.
+    const whole = !selection.segmentIds.length;
     const segments = (
       await Promise.all(
         documents.map((doc) =>
           store.contextSegments(
             doc.id,
             selection.segmentIds.filter((ref) => ref.startsWith(`${doc.id}/`)),
+            whole,
           ),
         ),
       )
-    ).flat();
+    )
+      .flat()
+      .filter(
+        (segment) =>
+          captureSessionId === undefined ||
+          segment.sessionId === captureSessionId,
+      );
     const context = buildMeetingContext(documents, segments, selection);
     if (
+      whole &&
+      captureSessionId === undefined &&
       documents.reduce((sum, doc) => sum + doc.segmentCount, 0) >
-      segments.length
+        segments.length
     )
       context.notices.unshift(
-        "Context selection considers at most the latest 100 final segments per meeting unless you explicitly select older transcript references. Other discussion may be omitted.",
+        "Only the latest 5,000 final transcript segments of a meeting are considered. Earlier discussion may be omitted.",
       );
     const valid = () => {
       try {
@@ -175,9 +197,12 @@ export class MeetingAIController {
     value: unknown,
     automatic = false,
     permit?: () => boolean,
+    /** Main-only: limits a saved meeting to one capture session. */
+    captureSessionId?: string,
   ): Promise<string> {
-    const selection = parseMeetingSelection(value),
-      routing = this.assistant.routing,
+    const selection = parseMeetingSelection(value);
+    if (this.ready) await this.ready();
+    const routing = this.assistant.routing,
       accountId = this.connection().accountId;
     if (!routing.ready || !routing.model || !accountId)
       throw new Error(
@@ -191,7 +216,7 @@ export class MeetingAIController {
       );
     this.cancel("A new meeting AI review was chosen.");
     const generation = this.generation;
-    const selected = await this.context(selection);
+    const selected = await this.context(selection, captureSessionId);
     if (this.template && selection.purpose === "summary") {
       selected.context.template = this.template(selection.templateId);
       selected.context.sections = selected.context.template.sections

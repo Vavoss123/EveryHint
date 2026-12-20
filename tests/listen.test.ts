@@ -9,12 +9,14 @@ import { AssistantController } from "../src/main/ai/controller";
 import { ChatGptProvider } from "../src/main/ai/plan/provider";
 import { CaptureSessionController } from "../src/main/session";
 import { DEFAULT_CONTEXT, type AIProvider } from "../src/shared/ai";
+import { textBudget } from "../src/main/ai/context";
 import {
   DEFAULT_TRANSCRIPTION_SETTINGS,
   type TranscriptionSnapshot,
   type TranscriptEvent,
 } from "../src/shared/transcription";
 import type { SessionSnapshot } from "../src/shared/contracts";
+import { SESSION_CONTEXT } from "../src/shared/listen";
 import { defaultConfig } from "../src/shared/modes";
 import type { ModeContext } from "../src/shared/personal";
 import { backend, deferred, frame, source } from "./helpers";
@@ -514,11 +516,23 @@ describe("deliberate conversation requests reuse the ChatGPT Responses transport
       },
     );
     s.speech.events = [
-      s.event("Before the window", "microphone", -1_801_000),
+      s.event(
+        "Before the window",
+        "microphone",
+        -(SESSION_CONTEXT.seconds * 1000 + 1000),
+      ),
       { ...s.event("Partial"), state: "partial" },
       { ...s.event("Wrong session"), sessionId: "other" },
       s.event("Future", "microphone", 10000),
       s.event("Not authorised", "systemAudio"),
+      // Most of a 90-minute meeting: more text than one request can carry.
+      ...Array.from({ length: 600 }, (_, i) =>
+        s.event(
+          `Earlier point ${i}: ${"context ".repeat(12)}`,
+          "microphone",
+          -5_000_000 + i * 6000,
+        ),
+      ),
       ...Array.from({ length: 400 }, (_, i) =>
         s.event(
           `How do we fix code ${i}? ${"detail ".repeat(12)}`,
@@ -533,14 +547,17 @@ describe("deliberate conversation requests reuse the ChatGPT Responses transport
     await s.listen.ask({ question: "help" });
     await flush();
     const c = s.listen.context()!;
-    expect(c.prompt.length).toBeLessThanOrEqual(40000);
+    expect(c.prompt.length).toBeLessThanOrEqual(SESSION_CONTEXT.totalChars);
     const sent = c.transcripts.reduce((n, e) => n + e.text.length, 0);
-    expect(sent).toBeLessThanOrEqual(24000);
+    expect(sent).toBeLessThanOrEqual(SESSION_CONTEXT.transcriptChars);
     // The budget is used, and the newest lines are the ones kept.
-    expect(sent).toBeGreaterThan(20000);
+    expect(sent).toBeGreaterThan(SESSION_CONTEXT.transcriptChars - 4000);
     expect(c.transcripts.at(-1)?.text).toContain("code 399?");
+    expect(
+      c.transcripts.some((line) => line.text.includes("Earlier point")),
+    ).toBe(true);
     expect(JSON.stringify(s.requests)).not.toMatch(
-      /Wrong session|Partial|Not authorised|Future|Before the window|code 0\?/,
+      /Wrong session|Partial|Not authorised|Future|Before the window|Earlier point 0:/,
     );
   });
   it("gives up the oldest speech, not the request or the last answer, in a long session", async () => {
@@ -558,27 +575,58 @@ describe("deliberate conversation requests reuse the ChatGPT Responses transport
     s.speech.events = [s.event()];
     await s.listen.ask({ question: "Explain this code" });
     await flush();
-    // Half an hour of short lines: the labels alone overrun the text limit.
-    s.speech.events = Array.from({ length: 400 }, (_, i) =>
-      s.event(
-        `Line ${i} ${"word ".repeat(11)}`,
-        "systemAudio",
-        -1_000_000 + i * 2500,
-      ),
+    // Ninety minutes of short lines: the labels alone overrun the text limit.
+    s.speech.events = Array.from({ length: 2600 }, (_, i) =>
+      s.event(`Line ${i} ok.`, "systemAudio", -5_300_000 + i * 2000),
     );
     await s.listen.ask({ question: "Make that shorter" });
     await flush();
     expect(s.requests).toHaveLength(2);
     const c = s.listen.context()!;
-    expect(c.prompt.length).toBeLessThanOrEqual(40000);
+    // The mode's own instructions do not use up the conversation's budget.
+    expect(c.prompt.length).toBeLessThanOrEqual(
+      textBudget(c, SESSION_CONTEXT.totalChars),
+    );
+    expect(c.prompt.length).toBeGreaterThan(SESSION_CONTEXT.totalChars);
     expect(c.history.map((turn) => turn.question)).toEqual([
       "Explain this code",
     ]);
-    expect(c.transcripts.at(-1)?.text).toContain("Line 399 ");
-    expect(c.transcripts.length).toBeLessThan(400);
+    expect(c.transcripts.at(-1)?.text).toContain("Line 2599 ");
+    expect(c.transcripts.length).toBeLessThan(2600);
     expect(c.transcripts.length).toBeGreaterThan(200);
     expect(c.notices).toContain(
       "Older context was trimmed to the total text limit.",
+    );
+  });
+  it("answers live with mode instructions longer than the whole context budget", async () => {
+    // A prepared interview brief: CV, job pack and answers, about 130,000
+    // characters, which is more than the 96,000 a live request may carry.
+    const brief = "My prepared answer about leading a team project. ".repeat(
+      2300,
+    );
+    const s = setup(() => ({
+      mode: { ...defaultConfig().modes[0]!, instructions: brief },
+      outputLanguage: "default",
+    }));
+    await s.start({ transcript: true, screen: false, acknowledged: true });
+    s.speech.events = [
+      s.event("Tell us about a time you led a team", "systemAudio", -60_000),
+      s.event("And what would you do differently?", "systemAudio"),
+    ];
+    await s.listen.ask({ question: "" });
+    await flush();
+    expect(s.requests).toHaveLength(1);
+    const c = s.listen.context()!;
+    expect(c.prompt).toContain(brief.slice(0, 2000));
+    expect(c.transcripts.map((line) => line.text)).toEqual([
+      "Tell us about a time you led a team",
+      "And what would you do differently?",
+    ]);
+    expect(c.notices).not.toContain(
+      "Older context was trimmed to the total text limit.",
+    );
+    expect(JSON.stringify(s.requests[0])).toContain(
+      "And what would you do differently?",
     );
   });
   it("draws on what was said earlier in the session, not only the last exchange", async () => {
@@ -593,6 +641,8 @@ describe("deliberate conversation requests reuse the ChatGPT Responses transport
     const body = JSON.stringify(s.requests[0]);
     expect(body).toContain("[-10:00] Them (system audio): Our budget is forty");
     expect(body).toContain("Remind me what the budget was");
+    // Someone is waiting mid-conversation, so the answer is marked live.
+    expect(s.listen.context()!.live).toBe(true);
   });
   it("respects transcript removals from the existing context review", async () => {
     const s = setup();

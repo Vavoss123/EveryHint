@@ -27,6 +27,7 @@ export interface MeetingStore {
   contextSegments(
     id: string,
     refs: string[],
+    all?: boolean,
   ): Promise<import("../../shared/meetings").MeetingSegment[]>;
   create(title: string, days: number | null): Promise<MeetingDocument>;
   get(id: string): Promise<MeetingDocument>;
@@ -255,10 +256,10 @@ export class HistoryWorker implements MeetingStore {
   list(query: MeetingQuery) {
     return this.call<MeetingPage>("list", [query]);
   }
-  contextSegments(id: string, refs: string[]) {
+  contextSegments(id: string, refs: string[], all = false) {
     return this.call<import("../../shared/meetings").MeetingSegment[]>(
       "contextSegments",
-      [id, refs],
+      [id, refs, all],
     );
   }
   findTranscript(id: string, query: string, offset: number) {

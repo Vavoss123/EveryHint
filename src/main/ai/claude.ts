@@ -194,9 +194,10 @@ export class ClaudeProvider implements AIProvider {
           max_tokens: MAX_TOKENS,
           system: RESPONSE_INSTRUCTIONS,
           messages: [{ role: "user", content }],
-          // Live help favours latency; adaptive thinking still scales with
-          // the problem.
-          output_config: { effort: "medium" },
+          // Someone is waiting mid-conversation for a live answer, so it
+          // thinks less before its first word. Adaptive thinking still scales
+          // with the problem.
+          output_config: { effort: request.live ? "low" : "medium" },
           // Retry a safety-classifier decline on a suitable model instead of
           // failing the live answer.
           ...(model.id === "claude-haiku-5-5"

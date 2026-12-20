@@ -33,7 +33,7 @@ Start still requires fresh selected-source capture consent and starts the existi
 
 No capture publication, transcript update, automatic hint or completed answer calls Show. Capture continues while hidden. The tray exposes **Open EveryHint**, **Show assistant**, Listening/Paused state, Pause/Resume, **Stop all capture**, revocation and Quit. Stop cancels capture, pending inference and automatic sharing through the existing controller path. Pause, Stop, Cancel and revocation in the assistant bypass pending UI operations.
 
-**Ctrl+Alt+Enter** shows/focuses the existing assistant and requests one answer within the approved session scope. **Ctrl+Alt+Space** toggles that same assistant. Typed help/questions use the same scoped Listen route; Enter sends, Shift+Enter adds a newline. **Ctrl+Alt+A** opens the dashboard's explicit compose/review workflow for extra sources. Answers remain visible until Hide, Escape, toggle or another explicit window action; no timeout, blur or stream completion dismisses them.
+**Ctrl+Alt+Enter** shows the existing assistant without taking keyboard focus from the app in front and requests one answer within the approved session scope; while the assistant itself has focus it sends the typed text instead. **Ctrl+Alt+Space** toggles that same assistant. Typed help/questions use the same scoped Listen route; Enter sends, Shift+Enter adds a newline. **Ctrl+Alt+A** opens the dashboard's explicit compose/review workflow for extra sources. Answers remain visible until Hide, Escape, toggle or another explicit window action; no timeout, blur or stream completion dismisses them.
 
 ## FIX.3 — Independent assistant
 

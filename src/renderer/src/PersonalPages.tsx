@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   builtInModes,
+  MAX_MODE_INSTRUCTIONS,
   MODE_ICONS,
   type AIMode,
   type ModeChange,
@@ -176,7 +177,7 @@ export function ModesPage({ openAssistant }: { openAssistant: () => void }) {
                   <textarea
                     aria-label="Custom instructions"
                     required
-                    maxLength={4000}
+                    maxLength={MAX_MODE_INSTRUCTIONS}
                     rows={6}
                     value={editing.instructions}
                     onChange={(e) =>

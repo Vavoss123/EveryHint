@@ -1,4 +1,14 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { availableParallelism } from "node:os";
+import type { SpeechEngine } from "../../shared/transcription";
+/**
+ * Threads for speech recognition: about one per physical core (half the
+ * logical processors), at least 4 and at most the helper's limit of 8. On an
+ * 8-core PC, Parakeet transcribes a 10-second line in about 0.9 s with 8
+ * threads and 1.3 s with 4, leaving the other half for the call itself.
+ */
+export const speechThreads = (logical = availableParallelism()): number =>
+  Math.min(8, Math.max(4, Math.floor(logical / 2)));
 export interface InferenceResult {
   text: string;
   latencyMs: number;
@@ -9,6 +19,7 @@ export interface InferenceWorker {
   start(
     modelPath: string,
     onCrash: (message: string) => void,
+    engine?: SpeechEngine,
   ): Promise<{ loadMs: number; memoryBytes: number }>;
   infer(samples: Float32Array): Promise<InferenceResult>;
   stop(): void;
@@ -32,11 +43,15 @@ export class WhisperWorker implements InferenceWorker {
   async start(
     modelPath: string,
     onCrash: (message: string) => void,
+    engine: SpeechEngine = "whisper",
   ): Promise<{ loadMs: number; memoryBytes: number }> {
     this.stop();
     const child = this.launch(
       this.executable,
-      [modelPath, String(this.threads)],
+      // Whisper is the helper's default, which older helpers also accept.
+      engine === "whisper"
+        ? [modelPath, String(this.threads)]
+        : [modelPath, String(this.threads), engine],
       { shell: false, windowsHide: true, stdio: "pipe" },
     ) as ChildProcessWithoutNullStreams;
     this.child = child;

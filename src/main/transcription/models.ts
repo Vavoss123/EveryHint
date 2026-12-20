@@ -13,22 +13,23 @@ import type {
 } from "../../shared/transcription";
 import {
   DEFAULT_TRANSCRIPTION_SETTINGS,
+  isSpeechModel,
   parseTranscriptionSettings,
+  SPEECH_MODEL_IDS,
+  upgradeSavedSettings,
 } from "../../shared/transcription";
 import { downloadModel, SPEECH_MODELS, verifyModel } from "./model-files";
 import { verifyRuntime, type BundledRuntime } from "./runtime-integrity";
 export class SpeechInstallation {
   settings: TranscriptionSettings = { ...DEFAULT_TRANSCRIPTION_SETTINGS };
   settingsError: string | null = null;
-  readonly models: ModelStatus[] = (["tiny.en", "base.en"] as const).map(
-    (id) => ({
-      id,
-      bytes: SPEECH_MODELS[id].bytes,
-      state: "missing",
-      progress: 0,
-      error: null,
-    }),
-  );
+  readonly models: ModelStatus[] = SPEECH_MODEL_IDS.map((id) => ({
+    id,
+    bytes: SPEECH_MODELS[id].bytes,
+    state: "missing",
+    progress: 0,
+    error: null,
+  }));
   private download: AbortController | undefined;
   constructor(
     readonly root: string,
@@ -38,10 +39,12 @@ export class SpeechInstallation {
     mkdirSync(root, { recursive: true });
     if (existsSync(join(root, "settings.json"))) {
       try {
-        this.settings = parseTranscriptionSettings(
-          JSON.parse(
-            readFileSync(join(root, "settings.json"), "utf8"),
-          ) as unknown,
+        this.settings = upgradeSavedSettings(
+          parseTranscriptionSettings(
+            JSON.parse(
+              readFileSync(join(root, "settings.json"), "utf8"),
+            ) as unknown,
+          ),
         );
       } catch {
         this.settingsError =
@@ -102,8 +105,7 @@ export class SpeechInstallation {
     return this.modelPath(model);
   }
   async install(value: unknown): Promise<void> {
-    if (value !== "tiny.en" && value !== "base.en")
-      throw new Error("Unknown speech model.");
+    if (!isSpeechModel(value)) throw new Error("Unknown speech model.");
     if (this.download) throw new Error("A model download is already running.");
     const controller = new AbortController();
     this.download = controller;

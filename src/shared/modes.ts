@@ -7,6 +7,12 @@ import {
   type NoteTemplate,
 } from "./templates";
 
+/**
+ * Mode instructions can hold a long brief, such as a CV, a job description and
+ * prepared answers for an interview. They are the user's own setting, so they
+ * do not use up the context budget.
+ */
+export const MAX_MODE_INSTRUCTIONS = 200_000;
 export const MODE_ICONS = [
   "spark",
   "code",
@@ -208,7 +214,7 @@ export function parseMode(value: unknown): AIMode {
     name: text(mode.name, 80, "Mode name", true),
     description: text(mode.description, 500, "Description"),
     category: text(mode.category, 60, "Category", true),
-    instructions: text(mode.instructions, 4000, "Instructions", true),
+    instructions: text(mode.instructions, MAX_MODE_INSTRUCTIONS, "Instructions", true),
     output: { ...output, language: language(output.language) },
     knowledgeIds: ids(mode.knowledgeIds),
     actions: [...new Set(mode.actions)],
