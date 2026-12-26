@@ -25,6 +25,9 @@ export interface MeetingBridge {
   ): Promise<
     Result<{ cancelled: boolean; name: string | null; bytes: number }>
   >;
+  exportTraining(
+    input: MeetingScope<import("./meeting-sharing").TrainingExportInput>,
+  ): Promise<Result<import("./meeting-sharing").TrainingExportResult>>;
   copy(
     input: MeetingScope<import("./meeting-sharing").MeetingCopyInput>,
   ): Promise<Result<void>>;

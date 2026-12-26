@@ -9,12 +9,15 @@ import {
   EXPORT_FORMATS,
   meetingEmailURL,
   parseMeetingShare,
+  parseTrainingExport,
+  type TrainingExportResult,
   type MeetingCopyInput,
   type MeetingExportInput,
   type MeetingExportFormat,
 } from "../../shared/meeting-sharing";
 import type { MeetingController } from "./controller";
 import type { MeetingStore } from "./store";
+import { trainingConversations } from "./training";
 
 const stamp = (at: number) => new Date(at).toISOString();
 const evidence = (item: EvidenceText) =>
@@ -173,9 +176,6 @@ export class MeetingSharing {
     if (this.busy)
       throw Error("Finish the current export or sharing action first.");
     this.busy = true;
-    let file: Awaited<ReturnType<typeof open>> | undefined,
-      path: string | undefined,
-      created = false;
     try {
       const {
           input: parsed,
@@ -190,8 +190,76 @@ export class MeetingSharing {
             .replace(/[<>:"/\\|?*]|\p{Cc}/gu, "_")
             .slice(0, 80)
             .replace(/[. ]+$/g, "") || "meeting";
-      const chosen = await this.ports.choose(
+      return await this.save(
         `EveryHint - ${safeTitle}.${format.extension}`,
+        format,
+        valid,
+        exportMeeting(store, doc, input.format),
+      );
+    } finally {
+      this.busy = false;
+    }
+  }
+  /** Writes the chosen calls as one JSONL file, one conversation per line. */
+  async exportTraining(value: unknown): Promise<TrainingExportResult> {
+    if (this.busy)
+      throw Error("Finish the current export or sharing action first.");
+    this.busy = true;
+    try {
+      const { ids } = parseTrainingExport(value),
+        store = this.meetings.requireStore(),
+        scope = this.meetings.value.scopeId,
+        docs: MeetingDocument[] = [],
+        lines: string[] = [],
+        skipped: string[] = [];
+      const valid = () =>
+        !this.meetings.value.locked &&
+        this.meetings.value.scopeId === scope &&
+        docs.every((doc) => store.isCurrent(doc.id, doc.revision));
+      for (const id of ids) {
+        const doc = await store.get(id);
+        if (doc.status === "active")
+          throw Error(`End "${doc.title}" before exporting it for training.`);
+        docs.push(doc);
+        const segments: MeetingSegment[] = [];
+        let offset: number | null = 0;
+        while (offset !== null) {
+          const page = await store.transcript(id, offset, 200);
+          segments.push(...page.segments);
+          offset = page.nextOffset;
+        }
+        const conversations = trainingConversations(segments);
+        if (!conversations.length) skipped.push(doc.title);
+        for (const messages of conversations)
+          lines.push(`${JSON.stringify({ messages })}\n`);
+      }
+      if (!lines.length)
+        throw Error(
+          "None of the chosen calls has both sides of the conversation. Training data needs system audio for them and the microphone for you.",
+        );
+      const result = await this.save(
+        "EveryHint - training data.jsonl",
+        { extension: "jsonl", label: "AI training data" },
+        valid,
+        lines,
+      );
+      return { ...result, conversations: lines.length, skipped };
+    } finally {
+      this.busy = false;
+    }
+  }
+  private async save(
+    suggested: string,
+    format: { extension: string; label: string },
+    valid: () => boolean,
+    chunks: AsyncIterable<string> | Iterable<string>,
+  ): Promise<{ cancelled: boolean; name: string | null; bytes: number }> {
+    let file: Awaited<ReturnType<typeof open>> | undefined,
+      path: string | undefined,
+      created = false;
+    try {
+      const chosen = await this.ports.choose(
+        suggested,
         format.extension,
         format.label,
       );
@@ -221,7 +289,7 @@ export class MeetingSharing {
         });
       }
       let bytes = 0;
-      for await (const chunk of exportMeeting(store, doc, input.format)) {
+      for await (const chunk of chunks) {
         if (!valid())
           throw Error(
             "The meeting/profile changed during export. The incomplete new export was removed.",
@@ -253,8 +321,6 @@ export class MeetingSharing {
         }
       }
       throw error;
-    } finally {
-      this.busy = false;
     }
   }
   async copy(value: unknown): Promise<void> {

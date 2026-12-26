@@ -196,6 +196,73 @@ describe("P8.4 explicit exports, clipboard and email handoff", () => {
     ).rejects.toThrow(/changed/);
     await expect(access(join(s.root, "chosen-export.txt"))).rejects.toThrow();
   });
+  it("exports chosen calls as chat-format training data without notes", async () => {
+    const s = await setup(),
+      result = await s.sharing.exportTraining({
+        ids: [s.doc.id],
+        acknowledged: true,
+      });
+    const text = await readFile(join(s.root, result.name!), "utf8");
+    expect(result).toMatchObject({ conversations: 1, skipped: [] });
+    expect(text.endsWith("\n")).toBe(true);
+    expect(
+      text
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line)),
+    ).toEqual([
+      {
+        messages: [
+          { role: "user", content: s.events[0]!.text },
+          { role: "assistant", content: s.events[1]!.text },
+        ],
+      },
+    ]);
+    expect(s.ports.choose).toHaveBeenCalledWith(
+      "EveryHint - training data.jsonl",
+      "jsonl",
+      "AI training data",
+    );
+  });
+  it("reports calls without both sides and creates no file when none is usable", async () => {
+    const s = await setup(),
+      empty = await s.recorder.create("Notes only");
+    const result = await s.sharing.exportTraining({
+      ids: [empty.id, s.doc.id],
+      acknowledged: true,
+    });
+    expect(result).toMatchObject({ conversations: 1, skipped: ["Notes only"] });
+    s.ports.choose.mockClear();
+    await expect(
+      s.sharing.exportTraining({ ids: [empty.id], acknowledged: true }),
+    ).rejects.toThrow(/both sides/);
+    expect(s.ports.choose).not.toHaveBeenCalled();
+  });
+  it("needs confirmation and a sensible selection for training data", async () => {
+    const s = await setup();
+    for (const input of [
+      { ids: [s.doc.id], acknowledged: false },
+      { ids: [], acknowledged: true },
+      { ids: Array(201).fill(s.doc.id), acknowledged: true },
+      { ids: [s.doc.id], acknowledged: true, path: "x" },
+    ])
+      await expect(s.sharing.exportTraining(input)).rejects.toThrow();
+    expect(s.ports.choose).not.toHaveBeenCalled();
+  });
+  it("writes no training file if history is locked while the dialog is open", async () => {
+    const s = await setup(),
+      choice = deferred<string | null>();
+    s.ports.choose.mockReturnValueOnce(choice.promise);
+    const exporting = s.sharing.exportTraining({
+      ids: [s.doc.id],
+      acknowledged: true,
+    });
+    await vi.waitFor(() => expect(s.ports.choose).toHaveBeenCalledOnce());
+    s.recorder.lock();
+    choice.resolve(join(s.root, "chosen-export.txt"));
+    await expect(exporting).rejects.toThrow(/Nothing was exported/);
+    await expect(access(join(s.root, "chosen-export.txt"))).rejects.toThrow();
+  });
   it("copies only the selected saved content after explicit acknowledgement", async () => {
     const s = await setup();
     await s.sharing.copy({ ...s.base, kind: "actions" });

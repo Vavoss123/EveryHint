@@ -35,6 +35,10 @@ export class SpeechSegmenter {
       this.preRoll.length * 320
     );
   }
+  /** When the utterance in progress began, or null between utterances. */
+  get activeSince(): number | null {
+    return this.active?.blocks[0]?.timestamp ?? null;
+  }
   accept(samples: Float32Array, timestamp: number): void {
     if (!samples.length) return;
     if (!this.pending.length) this.pendingTime = timestamp;

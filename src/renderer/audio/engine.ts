@@ -75,7 +75,9 @@ export class BrowserAudioCapture {
                 plan.microphoneDeviceId === "default"
                   ? { ideal: "default" }
                   : { exact: plan.microphoneDeviceId },
-              echoCancellation: true,
+              // Removes everything the computer plays, so a call in another
+              // app is not heard again. Falls back where it is unsupported.
+              echoCancellation: { ideal: "all" },
               noiseSuppression: true,
               autoGainControl: false,
               channelCount: { ideal: 1 },

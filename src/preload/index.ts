@@ -82,6 +82,11 @@ const bridge: EveryHintBridge = {
         import("../shared/meeting-bridge").MeetingBridge["export"]
       >[0],
     ) => ipcRenderer.invoke("everyhint:meetings-export", input),
+    exportTraining: (
+      input: Parameters<
+        import("../shared/meeting-bridge").MeetingBridge["exportTraining"]
+      >[0],
+    ) => ipcRenderer.invoke("everyhint:meetings-export-training", input),
     copy: (
       input: Parameters<
         import("../shared/meeting-bridge").MeetingBridge["copy"]
