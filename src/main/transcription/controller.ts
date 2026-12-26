@@ -6,16 +6,24 @@ import type {
 } from "../../shared/transcription";
 import { parseAudioFrame, speechEngine } from "../../shared/transcription";
 import { SpeechInstallation } from "./models";
+import { removeEcho, sharedSpeech, SpeechTimeline } from "./echo";
 import { PCMConverter } from "./pcm";
 import { SpeechSegmenter } from "./segmenter";
 import { TranscriptStore, removeOverlap, stripNonSpeech } from "./transcripts";
-import {
-  speechThreads,
-  WhisperWorker,
-  type InferenceWorker,
-} from "./worker";
+import { speechThreads, WhisperWorker, type InferenceWorker } from "./worker";
 
 const sourceIds: AudioSourceId[] = ["microphone", "systemAudio"];
+/** Longest wait for the other side's words before showing a line as it is. */
+const HOLD_LIMIT_MS = 18_000;
+/** A microphone line waiting to be compared with what the other side said. */
+interface HeldLine {
+  job: RecognitionJob;
+  text: string;
+  shared: boolean[];
+  /** System audio must be transcribed up to here before comparing. */
+  needsMs: number;
+  timer: ReturnType<typeof setTimeout>;
+}
 export class TranscriptionController {
   private state: TranscriptionSnapshot["state"] = "OFF";
   private error: string | null = null;
@@ -36,6 +44,12 @@ export class TranscriptionController {
     systemAudio: new PCMConverter(),
   };
   private segmenters: Partial<Record<AudioSourceId, SpeechSegmenter>> = {};
+  private systemSpeech = new SpeechTimeline();
+  private systemTranscribedTo = 0;
+  private inFlight: RecognitionJob | null = null;
+  private held: HeldLine[] = [];
+  /** Last final words per source, before any echo was removed from them. */
+  private lastHeard: Partial<Record<AudioSourceId, string>> = {};
   private store: TranscriptStore;
   private diagnostics: TranscriptionSnapshot["diagnostics"] = {
     loadMs: 0,
@@ -200,6 +214,13 @@ export class TranscriptionController {
         this.diagnostics.gaps++;
         segmenter.gap();
       }
+      if (frame.source === "systemAudio")
+        this.systemSpeech.add(
+          converted.samples,
+          converted.timestamp,
+          // Speech too quiet to transcribe alone can still be heard again.
+          this.installation.settings.threshold / 2,
+        );
       segmenter.accept(converted.samples, converted.timestamp);
       return true;
     } catch (error) {
@@ -210,6 +231,7 @@ export class TranscriptionController {
     }
   }
   pause(): void {
+    for (const line of [...this.held]) this.release(line);
     this.cancel("PAUSED");
     this.publish();
   }
@@ -231,6 +253,12 @@ export class TranscriptionController {
     this.worker?.stop();
     this.worker = undefined;
     this.busy = false;
+    this.inFlight = null;
+    for (const line of this.held) clearTimeout(line.timer);
+    this.held = [];
+    this.lastHeard = {};
+    this.systemSpeech.clear();
+    this.systemTranscribedTo = 0;
     this.queues = { microphone: [], systemAudio: [] };
     for (const source of sourceIds) {
       this.converters[source].reset();
@@ -276,9 +304,9 @@ export class TranscriptionController {
     if (!job) return;
     this.nextSource = source === "microphone" ? "systemAudio" : "microphone";
     this.busy = true;
+    this.inFlight = job;
     const generation = this.generation,
-      worker = this.worker,
-      sessionId = this.session!.sessionId!;
+      worker = this.worker;
     try {
       const padded =
         job.samples.length < 16000 ? new Float32Array(16000) : job.samples;
@@ -286,20 +314,19 @@ export class TranscriptionController {
       const result = await worker.infer(padded);
       if (generation !== this.generation || worker !== this.worker) return;
       let text = stripNonSpeech(result.text);
-      if (job.overlapMs && text) {
-        const previous = this.store.previousFinal(source, job.startMs);
-        if (previous) text = removeOverlap(previous.text, text);
-      }
-      this.store.upsert({
-        id: job.id,
-        sessionId,
-        source,
-        startMs: job.startMs,
-        endMs: job.endMs,
-        text,
-        state: job.final ? "final" : "partial",
-        model: this.installation.settings.model,
-      });
+      this.inFlight = null;
+      const previous = this.lastHeard[source];
+      if (job.final) this.lastHeard[source] = text;
+      if (job.overlapMs && text && previous)
+        text = removeOverlap(previous, text);
+      if (source === "systemAudio") {
+        this.record(job, text);
+        this.systemTranscribedTo = Math.max(
+          this.systemTranscribedTo,
+          job.endMs,
+        );
+      } else this.recordMicrophone(job, text);
+      this.releaseReady();
       const count = ++this.diagnostics.completedJobs;
       this.diagnostics.averageLatencyMs +=
         (result.latencyMs - this.diagnostics.averageLatencyMs) / count;
@@ -320,6 +347,91 @@ export class TranscriptionController {
       }
     }
   }
+  private record(
+    job: RecognitionJob,
+    text: string,
+    startMs = job.startMs,
+  ): void {
+    this.store.upsert({
+      id: job.id,
+      sessionId: this.session!.sessionId!,
+      source: job.source,
+      startMs,
+      endMs: job.endMs,
+      text,
+      state: job.final ? "final" : "partial",
+      model: this.installation.settings.model,
+    });
+  }
+  /**
+   * Records a microphone line, or holds it if the speakers were audible at the
+   * time. Final lines are saved and sent to answers as soon as they appear, so
+   * an echo has to be removed before that.
+   */
+  private recordMicrophone(job: RecognitionJob, text: string): void {
+    const shared =
+      text &&
+      sharedSpeech(
+        job.samples,
+        job.startMs,
+        this.installation.settings.threshold,
+        this.systemSpeech,
+      );
+    if (!shared) {
+      this.record(job, text);
+      return;
+    }
+    // A provisional line would show the echo until the final one replaced it.
+    if (!job.final) return;
+    const line: HeldLine = {
+      job: { ...job, samples: new Float32Array() },
+      text,
+      shared,
+      needsMs: this.systemSpeech.lastBefore(job.endMs) ?? 0,
+      timer: setTimeout(() => {
+        this.release(line);
+        this.publish();
+      }, HOLD_LIMIT_MS),
+    };
+    this.held.push(line);
+  }
+  private releaseReady(): void {
+    for (const line of [...this.held])
+      if (
+        this.systemTranscribedTo >= line.needsMs ||
+        !this.systemPending(line.needsMs)
+      )
+        this.release(line);
+  }
+  /** Whether system speech from before this time is still to be transcribed. */
+  private systemPending(time: number): boolean {
+    const started = this.segmenters.systemAudio?.activeSince ?? null;
+    return (
+      (started !== null && started < time) ||
+      this.queues.systemAudio.some((job) => job.startMs < time) ||
+      (this.inFlight?.source === "systemAudio" && this.inFlight.startMs < time)
+    );
+  }
+  private release(line: HeldLine): void {
+    clearTimeout(line.timer);
+    this.held = this.held.filter((item) => item !== line);
+    const { job } = line;
+    const theirs = this.store.value
+      .filter(
+        (event) =>
+          event.source === "systemAudio" &&
+          event.startMs < job.endMs &&
+          event.endMs > job.startMs - 1000,
+      )
+      .map((event) => event.text)
+      .join(" ");
+    const own = removeEcho(line.text, theirs, line.shared);
+    this.record(
+      job,
+      own.text,
+      job.startMs + own.offset * (job.endMs - job.startMs),
+    );
+  }
   /**
    * Finalizes speech in progress and waits (bounded) until recognition has
    * caught up, so a request sees what was just said.
@@ -332,6 +444,7 @@ export class TranscriptionController {
     while (
       this.state === "LISTENING" &&
       (this.busy ||
+        this.held.length > 0 ||
         this.queues.microphone.length > 0 ||
         this.queues.systemAudio.length > 0) &&
       Date.now() < deadline

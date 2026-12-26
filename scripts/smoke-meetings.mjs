@@ -470,6 +470,47 @@ try {
     "restart securely unlocks existing history without restoring capture",
   );
   await page
+    .getByRole("button", { name: "Export for AI training", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Select all on this page", exact: true })
+    .click();
+  check(
+    await page.getByRole("button", { name: "Export 2 call(s)" }).isDisabled(),
+    "training export needs confirmation that the calls may be used",
+  );
+  await page
+    .getByLabel("Confirm calls may be used for AI training", { exact: true })
+    .check();
+  await shot("training-export");
+  const trainingPath = join(profile, "smoke-training.jsonl");
+  await desktop.evaluate((_, path) => {
+    globalThis.__meetingNative.savePath = path;
+  }, trainingPath);
+  await page.getByRole("button", { name: "Export 2 call(s)" }).click();
+  await page
+    .getByRole("status")
+    .filter({ hasText: "Exported 1 conversation(s) to smoke-training.jsonl" })
+    .filter({ hasText: `only one side was recorded: ${document.title}` })
+    .waitFor();
+  const training = (await readFile(trainingPath, "utf8"))
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  check(
+    training.length === 1 &&
+      training[0].messages.length === 150 &&
+      training[0].messages.every(
+        (message, index) =>
+          message.role === (index % 2 ? "assistant" : "user") &&
+          message.content.length > 0,
+      ),
+    "training export writes both sides of a saved call as alternating messages",
+  );
+  await page
+    .getByRole("button", { name: "Close training export", exact: true })
+    .click();
+  await page
     .getByRole("button", {
       name: "Labelled release transcript fixture",
       exact: true,

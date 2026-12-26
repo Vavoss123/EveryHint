@@ -116,6 +116,21 @@ const plan = {
 describe("browser audio acquisition and disposal", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
+  it("asks for everything the computer plays to be removed from the microphone", async () => {
+    const test = setup();
+    await test.engine.start({
+      microphone: true,
+      microphoneDeviceId: "default",
+      microphoneMuted: false,
+      systemAudio: false,
+    });
+    expect(test.devices.getUserMedia).toHaveBeenCalledWith(
+      expect.objectContaining({
+        audio: expect.objectContaining({ echoCancellation: { ideal: "all" } }),
+      }),
+    );
+    test.engine.stop();
+  });
   it("preserves native audio-clock spacing and forwards zero PCM for a muted source", async () => {
     const test = setup();
     await test.engine.start({ ...plan, systemAudio: false });

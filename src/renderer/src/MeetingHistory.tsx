@@ -13,6 +13,8 @@ import type { MeetingAIState } from "../../shared/meeting-ai";
 import { meetingResult, meetingScope } from "./useMeetings";
 import { MeetingDetail, Highlight } from "./MeetingDetail";
 import { MeetingAIReview } from "./MeetingAIReview";
+import { TrainingExport } from "./TrainingExport";
+import { MAX_TRAINING_MEETINGS } from "../../shared/meeting-sharing";
 
 export function MeetingHistory(props: {
   state: MeetingState;
@@ -68,7 +70,8 @@ function ScopedHistory({
     } | null>(null),
     [showTemporary, setShowTemporary] = useState(false),
     [saveTemporaryAck, setSaveTemporaryAck] = useState(false);
-  const [choosingAI, setChoosingAI] = useState(false);
+  const [choosing, setChoosing] = useState<"ai" | "training" | null>(null);
+  const [training, setTraining] = useState<string[]>([]);
   const generation = useRef(0),
     mounted = useRef(true),
     dirtyRef = useRef(dirty),
@@ -159,6 +162,7 @@ function ScopedHistory({
       setPage(null);
       setDetail(null);
       setSelected([]);
+      setTraining([]);
       setShowDetail(false);
       setDirty(false);
     }
@@ -203,12 +207,24 @@ function ScopedHistory({
             New Meeting
           </button>
         </div>
-        <button
-          className="text-button"
-          onClick={() => setChoosingAI(!choosingAI)}
-        >
-          {choosingAI ? "Done selecting" : "Ask about meetings"}
-        </button>
+        <div className="button-row">
+          <button
+            className="text-button"
+            onClick={() => setChoosing(choosing === "ai" ? null : "ai")}
+          >
+            {choosing === "ai" ? "Done selecting" : "Ask about meetings"}
+          </button>
+          <button
+            className="text-button"
+            onClick={() =>
+              setChoosing(choosing === "training" ? null : "training")
+            }
+          >
+            {choosing === "training"
+              ? "Close training export"
+              : "Export for AI training"}
+          </button>
+        </div>
         {state.locked ? (
           <section
             className="empty-state card"
@@ -353,6 +369,16 @@ function ScopedHistory({
                 Search history
               </button>
             </form>
+            {choosing === "training" && (
+              <TrainingExport
+                state={state}
+                selected={training}
+                listed={(page?.items ?? [])
+                  .filter((item) => item.status !== "active")
+                  .map((item) => item.id)}
+                onSelect={setTraining}
+              />
+            )}
             {page && !page.items.length && (
               <section className="empty-state card">
                 <h2>
@@ -394,7 +420,29 @@ function ScopedHistory({
                     </h2>
                   )}
                   <article className="meeting-list-item">
-                    {choosingAI && (
+                    {choosing === "training" && (
+                      <label className="ai-choice">
+                        <input
+                          type="checkbox"
+                          aria-label={`Include ${item.title} in AI training export`}
+                          checked={training.includes(item.id)}
+                          disabled={
+                            item.status === "active" ||
+                            (!training.includes(item.id) &&
+                              training.length >= MAX_TRAINING_MEETINGS)
+                          }
+                          onChange={(event) =>
+                            setTraining(
+                              event.target.checked
+                                ? [...training, item.id]
+                                : training.filter((id) => id !== item.id),
+                            )
+                          }
+                        />
+                        Include in training data
+                      </label>
+                    )}
+                    {choosing === "ai" && (
                       <label className="ai-choice">
                         <input
                           type="checkbox"

@@ -128,6 +128,8 @@ describe("local transcription lifecycle", () => {
   it("routes both sources fairly, replaces partials, and orders final transcripts", async () => {
     const test = setup();
     await test.controller.enable();
+    // The other side speaks after the user, so neither can echo the other.
+    test.feed("systemAudio", 3500, 0);
     test.feed("microphone", 3000, 0.2);
     test.feed("systemAudio", 3000, 0.2);
     await vi.advanceTimersByTimeAsync(0);
@@ -171,6 +173,151 @@ describe("local transcription lifecycle", () => {
     await vi.advanceTimersByTimeAsync(200);
     expect(done).toBe(true);
     pending.resolve(result);
+    test.controller.dispose();
+  });
+  const heard = (text: string): InferenceResult => ({ ...result, text });
+  /** Says what each source recognises: system audio is fed at 0.4, mic at 0.2. */
+  function speak(test: ReturnType<typeof setup>, them: string, you: string) {
+    test.worker.infer.mockImplementation(async (samples) =>
+      heard(samples.some((sample) => sample > 0.3) ? them : you),
+    );
+  }
+  /** Feeds both sources together, 100 ms at a time, as a call does. */
+  function together(
+    test: ReturnType<typeof setup>,
+    ms: number,
+    system: number,
+    microphone: number,
+  ) {
+    for (let at = 0; at < ms; at += 100) {
+      test.feed("systemAudio", 100, system);
+      test.feed("microphone", 100, microphone);
+    }
+  }
+  const lines = (test: ReturnType<typeof setup>) =>
+    test.controller.value.events.map((event) => [event.source, event.text]);
+  it("writes speech that the microphone picks up from the speakers once", async () => {
+    const test = setup();
+    await test.controller.enable();
+    speak(
+      test,
+      "How would you design a cache for this service?",
+      "how would you design a cash for this service",
+    );
+    together(test, 3000, 0.4, 0.2);
+    together(test, 1200, 0, 0);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(lines(test)).toEqual([
+      ["systemAudio", "How would you design a cache for this service?"],
+    ]);
+    test.controller.dispose();
+  });
+  it("never publishes the echo as the user's own line while their speech is still being heard", async () => {
+    const test = setup();
+    await test.controller.enable();
+    speak(
+      test,
+      "We need the report by Friday and the budget by Monday",
+      "we need the report by Friday",
+    );
+    together(test, 2000, 0.4, 0.2);
+    // The echo drops out first; the other side keeps talking.
+    together(test, 4000, 0.4, 0);
+    together(test, 1200, 0, 0);
+    await vi.advanceTimersByTimeAsync(0);
+    const shown = test.changed.mock.calls.flatMap(([snapshot]) =>
+      (
+        snapshot as { events: { source: string; state: string }[] }
+      ).events.filter(
+        (event) => event.source === "microphone" && event.state === "final",
+      ),
+    );
+    expect(shown).toEqual([]);
+    expect(lines(test).map(([source]) => source)).toEqual(["systemAudio"]);
+    test.controller.dispose();
+  });
+  it("keeps the user's reply when it follows the echo in one microphone segment", async () => {
+    const test = setup();
+    await test.controller.enable();
+    speak(
+      test,
+      "How would you design a cache?",
+      "how would you design a cache I would start with the read pattern",
+    );
+    together(test, 2000, 0.4, 0.2);
+    together(test, 500, 0, 0);
+    together(test, 2500, 0, 0.2);
+    together(test, 1200, 0, 0);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(lines(test)).toEqual([
+      ["systemAudio", "How would you design a cache?"],
+      ["microphone", "I would start with the read pattern"],
+    ]);
+    test.controller.dispose();
+  });
+  it("keeps the user's words when they repeat the question back afterwards", async () => {
+    const test = setup();
+    await test.controller.enable();
+    speak(
+      test,
+      "How would you design a cache?",
+      "how would you design a cache",
+    );
+    together(test, 2000, 0.4, 0);
+    together(test, 1200, 0, 0);
+    together(test, 2000, 0, 0.2);
+    together(test, 1200, 0, 0);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(lines(test).map(([source]) => source)).toEqual([
+      "systemAudio",
+      "microphone",
+    ]);
+    test.controller.dispose();
+  });
+  it("keeps what the user says over the other side", async () => {
+    const test = setup();
+    await test.controller.enable();
+    speak(
+      test,
+      "The contract runs for twelve months from January",
+      "sorry can I stop you there for a second",
+    );
+    together(test, 3000, 0.4, 0.2);
+    together(test, 1200, 0, 0);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(lines(test)).toContainEqual([
+      "microphone",
+      "sorry can I stop you there for a second",
+    ]);
+    test.controller.dispose();
+  });
+  it("shows a held line after a limit if the other side is never transcribed", async () => {
+    const test = setup();
+    await test.controller.enable();
+    speak(test, "Anything at all", "my own words here");
+    together(test, 2000, 0.4, 0.2);
+    // System audio then stops arriving with its speech unfinished.
+    test.worker.infer.mockClear();
+    test.feed("microphone", 1200, 0);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(lines(test).filter(([source]) => source === "microphone")).toEqual(
+      [],
+    );
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(lines(test)).toContainEqual(["microphone", "my own words here"]);
+    test.controller.dispose();
+  });
+  it("waits for held microphone lines when settling", async () => {
+    const test = setup();
+    await test.controller.enable();
+    speak(test, "Please open the pricing page", "please open the pricing page");
+    together(test, 1500, 0.4, 0.2);
+    const settling = test.controller.settle();
+    await vi.advanceTimersByTimeAsync(200);
+    await settling;
+    expect(lines(test)).toEqual([
+      ["systemAudio", "Please open the pricing page"],
+    ]);
     test.controller.dispose();
   });
   it("does nothing when transcription is off", async () => {

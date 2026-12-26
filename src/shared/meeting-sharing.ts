@@ -1,10 +1,7 @@
 import { boundedText, meetingId } from "./meetings";
 import { exactKeys, record } from "./validation";
 export type MeetingExportFormat =
-  | "transcript-txt"
-  | "notes-md"
-  | "meeting-json"
-  | "summary-txt";
+  "transcript-txt" | "notes-md" | "meeting-json" | "summary-txt";
 export type MeetingCopyKind = "summary" | "actions" | "transcript";
 export interface MeetingShareInput {
   id: string;
@@ -14,6 +11,20 @@ export interface MeetingShareInput {
 export interface MeetingExportInput extends MeetingShareInput {
   format: MeetingExportFormat;
 }
+export interface TrainingExportInput {
+  ids: string[];
+  acknowledged: boolean;
+}
+export interface TrainingExportResult {
+  cancelled: boolean;
+  name: string | null;
+  bytes: number;
+  conversations: number;
+  /** Titles of calls left out because only one side of them was recorded. */
+  skipped: string[];
+}
+/** Enough for months of calls while the file is still built in memory. */
+export const MAX_TRAINING_MEETINGS = 200;
 export interface MeetingCopyInput extends MeetingShareInput {
   kind: MeetingCopyKind;
 }
@@ -55,6 +66,21 @@ export function parseMeetingShare(
   )
     throw Error("Choose an available meeting export or copy format.");
   return { ...input } as unknown as MeetingExportInput | MeetingCopyInput;
+}
+export function parseTrainingExport(value: unknown): TrainingExportInput {
+  const input = record(value);
+  exactKeys(input, ["ids", "acknowledged"]);
+  if (input.acknowledged !== true)
+    throw Error(
+      "Confirm that you may use these calls for AI training and authorise an unencrypted copy.",
+    );
+  if (
+    !Array.isArray(input.ids) ||
+    !input.ids.length ||
+    input.ids.length > MAX_TRAINING_MEETINGS
+  )
+    throw Error(`Choose between 1 and ${MAX_TRAINING_MEETINGS} saved calls.`);
+  return { ids: [...new Set(input.ids.map(meetingId))], acknowledged: true };
 }
 export function meetingEmailURL(value: unknown): string {
   const input = record(value);

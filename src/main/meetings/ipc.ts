@@ -79,6 +79,7 @@ export function registerMeetingIPC(ports: {
     return meetings.unlock();
   });
   scoped("export", (value) => ports.sharing.export(value));
+  scoped("export-training", (value) => ports.sharing.exportTraining(value));
   scoped("copy", (value) => ports.sharing.copy(value));
   scoped("email", (value) => ports.sharing.email(value));
   scoped("reference", async (value) => {

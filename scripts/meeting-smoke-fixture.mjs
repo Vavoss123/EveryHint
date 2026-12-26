@@ -81,8 +81,9 @@ try {
         sessionId: "fixture-capture",
         source: index % 2 ? "microphone" : "systemAudio",
         state: "final",
-        startMs: now - 50000 + batch * 50 + index,
-        endMs: now - 49000 + batch * 50 + index,
+        // One after another, as in a conversation, rather than all at once.
+        startMs: now - 50000 + (batch * 50 + index) * 300,
+        endMs: now - 49800 + (batch * 50 + index) * 300,
         text:
           batch === 2 && index === 49
             ? "We decided to release the orchid prototype on Thursday."

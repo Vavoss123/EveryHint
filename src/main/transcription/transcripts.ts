@@ -70,19 +70,6 @@ export class TranscriptStore {
     );
     this.trim();
   }
-  previousFinal(
-    source: TranscriptEvent["source"],
-    startMs: number,
-  ): TranscriptEvent | undefined {
-    return this.events
-      .filter(
-        (event) =>
-          event.source === source &&
-          event.state === "final" &&
-          event.startMs < startMs,
-      )
-      .at(-1);
-  }
   removePartial(id?: string): void {
     this.events = this.events.filter(
       (event) =>
